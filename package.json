@@ -1,0 +1,63 @@
+{
+  "name": "desktopviewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows remote desktop and support application with host and viewer clients.",
+  "main": "dist/electron/main.js",
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "preinstall": "node scripts/verify-windows-build-env.js || true",
+    "postinstall": "npm run build && npm run verify",
+    "setup:check": "node scripts/verify-windows-build-env.js || true",
+    "setup:rebuild": "npm run clean && npm install && npm run rebuild",
+    "clean": "rimraf dist build node_modules/.bin && npm run clean:cache",
+    "clean:cache": "node -e \"const p = require('path'); const fs = require('fs'); const c = p.join(process.cwd(), 'node_modules', '.cache'); fs.existsSync(c) && fs.rmSync(c, {recursive:true})\" || true",
+    "reinstall": "npm run clean && npm install",
+    "rebuild": "node scripts/build-helper.js rebuild",
+    "rebuild:native": "node scripts/build-helper.js rebuild-native",
+    "rebuild:electron": "npm run rebuild:native && npm run build:electron",
+    "verify": "node scripts/build-helper.js verify && npm run verify:detailed",
+    "verify:detailed": "npm run verify:node && npm run verify:binaries && npm run verify:sqlite",
+    "verify:node": "node -e \"console.log('[Verify] Node.js:', process.version); const v = parseInt(process.version.slice(1)); if (v < 20) { console.error('[Verify] ✗ Node.js 20+ required'); process.exit(1); } else { console.log('[Verify] ✓ Node.js OK'); }\"",
+    "verify:binaries": "node -e \"try { const e = require('electron'); console.log('[Verify] ✓ Electron OK'); } catch(e) { console.error('[Verify] ✗ Electron not found'); process.exit(1); }\"",
+    "verify:sqlite": "node scripts/verify-sqlite.js",
+    "build": "npm run build:server && npm run build:main && npm run build:electron",
+    "build:addon": "node-gyp rebuild",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "start:server": "npm run verify && node scripts/verify-build-server.js && node dist/server/index.js",
+    "start:host": "npm run verify && electron . --role=host",
+    "start:viewer": "npm run verify && electron . --role=viewer",
+    "dev:server": "npm run verify && ts-node-dev --respawn --transpile-only src/server/index.ts",
+    "test:audit": "ts-node src/server/audit.startup.test.ts",
+    "dev:host": "npm run verify && electron . --role=host",
+    "dev:viewer": "npm run verify && electron . --role=viewer",
+    "docker:build": "docker build -t desktopviewer-server ./docker",
+    "docker:up": "docker compose -f docker/docker-compose.yml up"
+  },
+  "dependencies": {
+    "axios": "^1.7.0",
+    "express": "^4.18.2",
+    "sql.js": "^1.14.1",
+    "uuid": "^9.0.0",
+    "ws": "^8.13.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.14.0",
+    "@types/ws": "^8.5.10",
+    "@typescript-eslint/eslint-plugin": "^7.1.0",
+    "@typescript-eslint/parser": "^7.1.0",
+    "concurrently": "^8.2.2",
+    "electron": "^30.0.0",
+    "eslint": "^8.57.0",
+    "rimraf": "^5.0.5",
+    "ts-node": "^10.9.2",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.5.0"
+  }
+}

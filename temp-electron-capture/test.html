@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Electron Screen Capture Test</title>
+</head>
+<body>
+  <h1>Electron Screen Capture Test</h1>
+  <div id="result">Waiting for capture button click...</div>
+  <button id="capture">Capture Screen</button>
+  <script>
+    const result = document.getElementById('result');
+    const button = document.getElementById('capture');
+    console.log('navigator.userAgent', navigator.userAgent);
+    console.log('window.isSecureContext', window.isSecureContext);
+    console.log('navigator.mediaDevices', navigator.mediaDevices);
+    console.log('navigator.mediaDevices.getDisplayMedia', navigator.mediaDevices?.getDisplayMedia);
+
+    button.addEventListener('click', async () => {
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        console.log('stream', stream);
+        console.log('stream.getVideoTracks().length', stream.getVideoTracks().length);
+        result.textContent = 'SUCCESS: got stream with ' + stream.getVideoTracks().length + ' video tracks';
+      } catch (err) {
+        console.error('CAPTURE ERROR', err);
+        console.error('CAPTURE_ERROR.name', err?.name);
+        console.error('CAPTURE_ERROR.message', err?.message);
+        result.textContent = 'ERROR: ' + (err?.name || err?.message || err);
+      }
+      console.log('test-complete');
+    });
+  </script>
+</body>
+</html>

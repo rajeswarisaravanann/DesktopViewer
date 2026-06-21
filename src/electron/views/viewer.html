@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>DesktopViewer Viewer</title>
+  <style>
+    :root { color-scheme: light; --bg:#eef2ff; --panel:#ffffff; --border:#e5e7eb; --primary:#4338ca; --surface:#f8fafc; --text:#111827; --muted:#6b7280; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; font-family:Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+    .page-shell { display:flex; flex-direction:column; min-height:100vh; }
+    .toolbar { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:18px; }
+    .toolbar.hidden { display:none; }
+    .toolbar button, .toolbar .status-pill { min-width:120px; border-radius:14px; border:none; background:#4338ca; color:#fff; padding:12px 14px; cursor:pointer; }
+    .toolbar button { font-weight:700; transition:transform .16s ease, background .16s ease; }
+    .toolbar button:hover:not(:disabled) { transform:translateY(-1px); background:#5b21b6; }
+    .toolbar button:disabled { opacity:.55; cursor:not-allowed; }
+    .toolbar .status-pill { background:#f8fafc; color:#111827; border:1px solid #e5e7eb; min-width:auto; padding:12px 14px; font-weight:700; }
+    .toolbar .status-pill span:first-child { color:#111827; }
+    .bottom-toolbar { display:flex; flex-wrap:wrap; gap:10px; justify-content:flex-start; margin:18px 0 0; }
+    .bottom-toolbar button { min-width:130px; padding:12px 14px; border-radius:14px; background:#4338ca; color:#fff; border:1px solid transparent; font-weight:700; transition:transform .16s ease, background .16s ease; }
+    .bottom-toolbar button:hover:not(:disabled) { transform:translateY(-1px); background:#5b21b6; }
+    .bottom-toolbar button:disabled { opacity:.55; cursor:not-allowed; }
+    .content { flex:1; padding:20px; display:grid; gap:18px; }
+    .panel { background:var(--panel); border:1px solid var(--border); border-radius:18px; box-shadow:0 18px 40px rgba(15,23,42,.08); padding:22px; }
+    .panel.full { padding:0; overflow:hidden; }
+    .panel h1, .panel h2 { margin:0 0 12px; font-size:1.25rem; }
+    .panel p { margin:0; color:var(--muted); }
+    .form-grid { display:grid; gap:12px; }
+    label { font-weight:600; }
+    input, button, select, textarea { width:100%; padding:12px 14px; border-radius:12px; border:1px solid #c7d2fe; font-size:14px; }
+    button { background:#4338ca; color:#fff; border:none; cursor:pointer; }
+    button:disabled { opacity:.5; cursor:not-allowed; }
+    .viewer-card { display:grid; gap:18px; }
+    .viewer-stage { position:relative; width:100%; min-height:460px; background:#000; border-radius:16px; overflow:hidden; }
+    #remote-video { width:100%; height:100%; object-fit:contain; background:#000; display:block; }
+    .remote-overlay { position:absolute; inset:0; cursor:crosshair; outline:none; }
+    .status-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:14px; margin-top:18px; }
+    .status-item { background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:14px; font-size:14px; }
+    .status-item strong { display:block; margin-bottom:6px; color:#111827; }
+    #control-log { min-height:160px; background:var(--surface); border:1px solid #e5e7eb; border-radius:14px; padding:14px; overflow-y:auto; }
+    #viewer-diagnostics { font-size:14px; display:grid; gap:8px; }
+    #viewer-diagnostics div { display:flex; justify-content:space-between; gap:10px; }
+    .toolbar .left-group { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .toolbar .right-group { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    @media (max-width:760px) { .toolbar { flex-direction:column; align-items:stretch; } }
+    :fullscreen .toolbar { transform:translateY(-120%); opacity:0; pointer-events:none; }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <div class="content">
+      <div class="panel viewer-card">
+        <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:18px; flex-wrap:wrap;">
+          <div>
+            <h1>Viewer Session</h1>
+            <p>Connect securely to a host session and request remote control.</p>
+          </div>
+        </div>
+        <div class="form-grid">
+          <label for="session-id">Session ID</label>
+          <input id="session-id" type="text" placeholder="Enter session ID" />
+          <label for="session-password">Password</label>
+          <input id="session-password" type="password" placeholder="Enter password" />
+          <button id="connect-button">Connect</button>
+        </div>
+        <div id="status">Enter credentials to join a session.</div>
+      </div>
+
+      <div class="panel full">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap; padding:22px 22px 0 22px;">
+          <div>
+            <h2>Live Remote Display</h2>
+            <p>Remote video will resize to fill the display while preserving aspect ratio.</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <span class="status-pill" id="control-mode-status">View Only</span>
+            <span class="status-pill" id="remote-control-status">Control Disabled</span>
+          </div>
+        </div>
+        <div id="viewer-container" class="viewer-stage">
+          <video id="remote-video" autoplay playsinline></video>
+          <div id="remote-overlay" class="remote-overlay" tabindex="0"></div>
+        </div>
+        <div class="status-grid">
+          <div class="status-item"><strong>Remote Stream</strong><span id="remote-stream-status">PENDING</span></div>
+          <div class="status-item"><strong>Video Tracks</strong><span id="remote-tracks-status">PENDING</span></div>
+          <div class="status-item"><strong>ICE Connection</strong><span id="viewer-ice-status">PENDING</span></div>
+          <div class="status-item"><strong>Data Channel</strong><span id="data-channel-status">PENDING</span></div>
+          <div class="status-item"><strong>Connection</strong><span id="connection-status">DISCONNECTED</span></div>
+          <div class="status-item"><strong>Screen Capture</strong><span id="screen-capture-status">UNKNOWN</span></div>
+          <div class="status-item"><strong>Remote Control</strong><span id="remote-control-enabled-status">NO</span></div>
+        </div>
+        <div class="bottom-toolbar" id="viewer-toolbar">
+          <button id="fullscreen-button">Full Screen</button>
+          <button id="toggle-control-button">Request Full Control</button>
+          <button id="refresh-stream-button">Refresh</button>
+          <button id="disconnect-button">Disconnect</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Control Log</h2>
+        <div id="control-log"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Diagnostics</h2>
+        <div id="viewer-diagnostics">
+          <div><span>Remote Video Element</span><strong id="remote-element-status">OK</strong></div>
+          <div><span>Remote Stream</span><strong id="remote-stream-diagnostic-status">PENDING</strong></div>
+          <div><span>Control Status</span><strong id="remote-control-diagnostic-status">DISABLED</strong></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const sessionIdInput = document.getElementById('session-id');
+    const passwordInput = document.getElementById('session-password');
+    const connectButton = document.getElementById('connect-button');
+    const fullscreenButton = document.getElementById('fullscreen-button');
+    const disconnectButton = document.getElementById('disconnect-button');
+    const refreshButton = document.getElementById('refresh-stream-button');
+    const toggleControlButton = document.getElementById('toggle-control-button');
+    const connectionStatus = document.getElementById('connection-status');
+    const controlModeStatus = document.getElementById('control-mode-status');
+    const remoteControlStatus = document.getElementById('remote-control-status');
+    const remoteControlEnabledStatus = document.getElementById('remote-control-enabled-status');
+    const dataChannelStatus = document.getElementById('data-channel-status');
+    const status = document.getElementById('status');
+    const controlLog = document.getElementById('control-log');
+    const remoteVideo = document.getElementById('remote-video');
+    const overlay = document.getElementById('remote-overlay');
+    const viewerContainer = document.getElementById('viewer-container');
+    const viewerToolbar = document.getElementById('viewer-toolbar');
+    const remoteStreamStatus = document.getElementById('remote-stream-status');
+    const remoteTracksStatus = document.getElementById('remote-tracks-status');
+    const viewerIceStatus = document.getElementById('viewer-ice-status');
+    const screenCaptureStatus = document.getElementById('screen-capture-status');
+    const remoteStreamDiagnosticStatus = document.getElementById('remote-stream-diagnostic-status');
+    const remoteControlDiagnosticStatus = document.getElementById('remote-control-diagnostic-status');
+
+    class WebRtcSession {
+      constructor() {
+        this.peerConnection = new RTCPeerConnection({
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+          ]
+        });
+        this.dataChannel = null;
+        this.peerConnection.onicecandidate = event => {
+          if (event.candidate) {
+            this.onIceCandidate?.(event.candidate.toJSON());
+          }
+        };
+        this.peerConnection.onconnectionstatechange = () => {
+          this.onConnectionStateChange?.(this.peerConnection.connectionState);
+        };
+        this.peerConnection.oniceconnectionstatechange = () => {
+          this.onIceConnectionStateChange?.(this.peerConnection.iceConnectionState);
+        };
+        this.peerConnection.ondatachannel = event => {
+          this.dataChannel = event.channel;
+          this.setupDataChannel();
+        };
+        this.peerConnection.ontrack = event => {
+          const [stream] = event.streams;
+          if (stream) {
+            this.onRemoteStream?.(stream);
+          }
+        };
+      }
+
+      onIceCandidate;
+      onConnectionStateChange;
+      onIceConnectionStateChange;
+      onRemoteStream;
+      onDataMessage;
+      onDataChannelOpen;
+      onDataChannelClose;
+      onDataChannelError;
+
+      setupDataChannel() {
+        if (!this.dataChannel) return;
+        this.dataChannel.onmessage = event => {
+          try {
+            const parsed = JSON.parse(event.data);
+            this.onDataMessage?.(parsed);
+          } catch {
+            this.onDataMessage?.(event.data);
+          }
+        };
+        this.dataChannel.onopen = () => {
+          this.onDataChannelOpen?.();
+        };
+        this.dataChannel.onclose = () => {
+          this.onDataChannelClose?.();
+        };
+        this.dataChannel.onerror = event => {
+          this.onDataChannelError?.(event);
+        };
+      }
+
+      async createOffer() {
+        if (!this.dataChannel) {
+          this.dataChannel = this.peerConnection.createDataChannel('desktop-viewer');
+          this.setupDataChannel();
+        }
+        const offer = await this.peerConnection.createOffer({ offerToReceiveVideo: true });
+        await this.peerConnection.setLocalDescription(offer);
+        return offer;
+      }
+
+      async createAnswer() {
+        const answer = await this.peerConnection.createAnswer();
+        await this.peerConnection.setLocalDescription(answer);
+        return answer;
+      }
+
+      async setRemoteDescription(description) {
+        await this.peerConnection.setRemoteDescription(new RTCSessionDescription(description));
+      }
+
+      async addIceCandidate(candidate) {
+        await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+      }
+
+      addTrack(track, stream) {
+        this.peerConnection.addTrack(track, stream);
+      }
+
+      addLocalStream(stream) {
+        stream.getTracks().forEach(track => {
+          this.peerConnection.addTrack(track, stream);
+        });
+      }
+
+      async setPreferredVideoCodec(codecMime = 'video/H264') {
+        if (typeof RTCRtpSender === 'undefined' || typeof RTCRtpSender.getCapabilities !== 'function') return;
+        const capabilities = RTCRtpSender.getCapabilities('video');
+        if (!capabilities) return;
+        const preferredCodecs = capabilities.codecs.filter(codec => codec.mimeType.toLowerCase() === codecMime.toLowerCase());
+        if (preferredCodecs.length === 0) return;
+        this.peerConnection.getTransceivers().forEach(transceiver => {
+          if (transceiver.sender.track?.kind === 'video') {
+            transceiver.setCodecPreferences(preferredCodecs);
+          }
+        });
+      }
+
+      async setAdaptiveBitrate(targetKbps = 1800) {
+        this.peerConnection.getSenders().forEach(sender => {
+          if (sender.track?.kind !== 'video') return;
+          const parameters = sender.getParameters();
+          if (!parameters.encodings || parameters.encodings.length === 0) {
+            parameters.encodings = [{ maxBitrate: targetKbps * 1000, maxFramerate: 30 }];
+          } else {
+            parameters.encodings = parameters.encodings.map(encoding => ({
+              ...encoding,
+              maxBitrate: targetKbps * 1000,
+              maxFramerate: 30
+            }));
+          }
+          sender.setParameters(parameters).catch(() => {
+            // best-effort adaptive bitrate configuration
+          });
+        });
+      }
+
+      sendData(message) {
+        if (this.dataChannel && this.dataChannel.readyState === 'open') {
+          this.dataChannel.send(JSON.stringify(message));
+        }
+      }
+    }
+
+    let controlMode = 'view-only';
+    let remoteControlAllowed = false;
+    let controlRequestPending = false;
+    let dataChannelOpen = false;
+    let streamHostSize = { width: 0, height: 0 };
+    let toolbarHideTimer = null;
+
+    const session = new WebRtcSession();
+
+    function safeSetText(elementOrId, value) {
+      if (typeof elementOrId === 'string') {
+        const el = document.getElementById(elementOrId);
+        if (el) {
+          el.textContent = value;
+        } else {
+          console.warn('[VIEWER] Missing element:', elementOrId);
+        }
+      } else if (elementOrId) {
+        elementOrId.textContent = value;
+      }
+    }
+
+    function logControlEvent(text) {
+      const item = document.createElement('div');
+      item.textContent = `[${new Date().toLocaleTimeString()}] [CONTROL] ${text}`;
+      controlLog.appendChild(item);
+      controlLog.scrollTop = controlLog.scrollHeight;
+      console.log('[CONTROL]', text);
+    }
+
+    function updateConnectionStatus(text) {
+      console.log('[VIEWER] updateConnectionStatus called');
+      const element = document.getElementById('connection-status');
+      console.log('[VIEWER] element =', element);
+      safeSetText(element, text);
+    }
+
+    function setControlState(allowed) {
+      remoteControlAllowed = allowed;
+      safeSetText('remote-control-status', allowed ? 'Control Enabled' : 'Control Disabled');
+      safeSetText('remote-control-enabled-status', allowed ? 'YES' : 'NO');
+      safeSetText('remote-control-diagnostic-status', allowed ? 'ENABLED' : 'DISABLED');
+      if (!allowed && controlMode === 'full-control') {
+        controlMode = 'view-only';
+        safeSetText('control-mode-status', 'View Only');
+        safeSetText('toggle-control-button', 'Request Full Control');
+      }
+    }
+
+    function setDataChannelState(open) {
+      dataChannelOpen = open;
+      safeSetText('data-channel-status', open ? 'CONNECTED' : 'CLOSED');
+    }
+
+    function setControlMode(mode) {
+      controlMode = mode;
+      if (mode === 'full-control') {
+        safeSetText('control-mode-status', 'Full Control');
+        safeSetText('toggle-control-button', 'Release Control');
+      } else if (mode === 'pending') {
+        safeSetText('control-mode-status', 'Requesting...');
+        safeSetText('toggle-control-button', 'Cancel Request');
+      } else {
+        safeSetText('control-mode-status', 'View Only');
+        safeSetText('toggle-control-button', 'Request Full Control');
+      }
+    }
+
+    function showToolbar() {
+      viewerToolbar.classList.remove('hidden');
+      if (toolbarHideTimer) clearTimeout(toolbarHideTimer);
+      if (document.fullscreenElement) {
+        toolbarHideTimer = window.setTimeout(() => viewerToolbar.classList.add('hidden'), 2200);
+      }
+    }
+
+    function handleFullScreen() {
+      if (!document.fullscreenElement) {
+        viewerContainer.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    function refreshStream() {
+      if (remoteVideo.srcObject) {
+        const stream = remoteVideo.srcObject;
+        remoteVideo.srcObject = null;
+        remoteVideo.srcObject = stream;
+        remoteVideo.play().catch(() => {});
+        safeSetText('status', 'Stream refreshed.');
+      }
+    }
+
+    function disconnectSession() {
+      window.location.reload();
+    }
+
+    function getHostCoordinates(clientX, clientY) {
+      const rect = remoteVideo.getBoundingClientRect();
+      const localX = Math.min(Math.max(clientX - rect.left, 0), rect.width);
+      const localY = Math.min(Math.max(clientY - rect.top, 0), rect.height);
+      const hostWidth = streamHostSize.width || rect.width;
+      const hostHeight = streamHostSize.height || rect.height;
+      const x = Math.round(localX * hostWidth / rect.width);
+      const y = Math.round(localY * hostHeight / rect.height);
+      return { x, y, viewerX: Math.round(localX), viewerY: Math.round(localY), hostWidth, hostHeight };
+    }
+
+    function sendControlMessage(message) {
+      if (!dataChannelOpen) {
+        logControlEvent('Cannot send control event: data channel is not open.');
+        return;
+      }
+      if (!remoteControlAllowed) {
+        logControlEvent(`Control event blocked because remote control is not approved: ${message.type}`);
+        return;
+      }
+      // Enhanced logging for tracing control events
+      try {
+        console.log('[VIEWER] Sending control event', { type: message.type, dataChannelOpen, payload: message });
+        console.log('[VIEWER] DataChannel state (open?):', dataChannelOpen);
+        console.log('[VIEWER] JSON payload:', JSON.stringify(message));
+        logControlEvent('Viewer Input → DataChannel → Host Message');
+      } catch (e) {
+        console.warn('[VIEWER] Failed to stringify message for logging', e);
+      }
+      session.sendData(message);
+      logControlEvent(`Sent ${message.type}`);
+    }
+
+    function requestRemoteControl() {
+      if (!dataChannelOpen) {
+        safeSetText('status', 'Cannot request control until the data channel is connected.');
+        return;
+      }
+      if (controlMode === 'full-control') {
+        session.sendData({ type: 'control.release', sessionId, payload: {} });
+        setControlMode('view-only');
+        setControlState(false);
+        logControlEvent('Released control request.');
+        return;
+      }
+      if (controlMode === 'pending') {
+        session.sendData({ type: 'control.cancel', sessionId, payload: {} });
+        setControlMode('view-only');
+        setControlState(false);
+        logControlEvent('Cancelled remote control request.');
+        safeSetText('status', 'Remote control request cancelled.');
+        return;
+      }
+      controlRequestPending = true;
+      setControlMode('pending');
+      safeSetText('toggle-control-button', 'Cancel Request');
+      session.sendData({ type: 'control.request', sessionId, payload: { requestedMode: 'full-control' } });
+      safeSetText('status', 'Requesting remote control from host...');
+      logControlEvent('Requested remote control from host.');
+    }
+
+    function attachInputListeners() {
+      overlay.addEventListener('mousedown', event => {
+        if (controlMode !== 'full-control') return;
+        overlay.focus();
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'mouseDown', button: event.button, x: coords.x, y: coords.y, viewerX: coords.viewerX, viewerY: coords.viewerY, modifiers: { altKey: event.altKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, metaKey: event.metaKey } });
+        event.preventDefault();
+      });
+      overlay.addEventListener('mouseup', event => {
+        if (controlMode !== 'full-control') return;
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'mouseUp', button: event.button, x: coords.x, y: coords.y, viewerX: coords.viewerX, viewerY: coords.viewerY, modifiers: { altKey: event.altKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, metaKey: event.metaKey } });
+        event.preventDefault();
+      });
+      overlay.addEventListener('click', event => {
+        if (controlMode !== 'full-control') return;
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'click', button: event.button, x: coords.x, y: coords.y, viewerX: coords.viewerX, viewerY: coords.viewerY });
+        event.preventDefault();
+      });
+      overlay.addEventListener('dblclick', event => {
+        if (controlMode !== 'full-control') return;
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'doubleClick', button: event.button, x: coords.x, y: coords.y, viewerX: coords.viewerX, viewerY: coords.viewerY });
+        event.preventDefault();
+      });
+      overlay.addEventListener('mousemove', event => {
+        if (controlMode !== 'full-control') return;
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'mouseMove', x: coords.x, y: coords.y, viewerX: coords.viewerX, viewerY: coords.viewerY });
+      });
+      overlay.addEventListener('wheel', event => {
+        if (controlMode !== 'full-control') return;
+        const coords = getHostCoordinates(event.clientX, event.clientY);
+        sendControlMessage({ type: 'wheelScroll', x: coords.x, y: coords.y, deltaX: event.deltaX, deltaY: event.deltaY, deltaMode: event.deltaMode, viewerX: coords.viewerX, viewerY: coords.viewerY });
+        event.preventDefault();
+      }, { passive: false });
+
+      window.addEventListener('keydown', event => {
+        if (controlMode !== 'full-control' || document.activeElement !== overlay) return;
+        sendControlMessage({ type: 'keyDown', key: event.key, code: event.code, altKey: event.altKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, metaKey: event.metaKey, repeat: event.repeat });
+        event.preventDefault();
+      });
+
+      window.addEventListener('keyup', event => {
+        if (controlMode !== 'full-control' || document.activeElement !== overlay) return;
+        sendControlMessage({ type: 'keyUp', key: event.key, code: event.code, altKey: event.altKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, metaKey: event.metaKey });
+        event.preventDefault();
+      });
+
+      window.addEventListener('keypress', event => {
+        if (controlMode !== 'full-control' || document.activeElement !== overlay) return;
+        sendControlMessage({ type: 'keyPress', key: event.key, code: event.code, charCode: event.charCode });
+        event.preventDefault();
+      });
+    }
+
+    function handleControlResponse(payload) {
+      const allowControl = payload?.allowControl === true;
+      controlRequestPending = false;
+      if (allowControl) {
+        setControlState(true);
+        setControlMode('full-control');
+        safeSetText('status', 'Host approved remote control. Full control enabled.');
+        safeSetText('control-mode-status', 'Full Control');
+        safeSetText('toggle-control-button', 'Release Control');
+        logControlEvent('Remote control granted by host.');
+      } else {
+        setControlState(false);
+        setControlMode('view-only');
+        safeSetText('status', payload?.message || 'Host denied remote control request.');
+        safeSetText('toggle-control-button', 'Request Full Control');
+        logControlEvent('Remote control denied by host.');
+      }
+    }
+
+    session.onIceCandidate = candidate => {
+      console.log('[VIEWER] ICE candidate generated', candidate);
+      safeSetText('viewer-ice-status', 'OK');
+      if (!sessionId) return;
+      window.desktopViewer.invoke('viewer:send-signaling', {
+        type: 'ice-candidate',
+        sessionId,
+        payload: candidate
+      });
+    };
+
+    session.onConnectionStateChange = state => {
+      console.log('[VIEWER] connection state changed', state);
+      updateConnectionStatus(`Connection: ${state}`);
+      if (state === 'connected' || state === 'completed') {
+        safeSetText('viewer-ice-status', 'OK');
+      } else {
+        safeSetText('viewer-ice-status', state);
+      }
+    };
+
+    session.onIceConnectionStateChange = state => {
+      console.log('[VIEWER] ICE connection state changed', state);
+      if (state === 'connected' || state === 'completed') {
+        safeSetText('viewer-ice-status', 'OK');
+      } else {
+        safeSetText('viewer-ice-status', state);
+      }
+    };
+
+    session.onRemoteStream = stream => {
+      console.log('[VIEWER] ontrack fired', stream);
+      console.log('[VIEWER] remote stream received');
+      remoteVideo.srcObject = stream;
+      safeSetText('remote-stream-status', 'OK');
+      safeSetText('remote-stream-diagnostic-status', 'OK');
+      safeSetText('remote-tracks-status', stream.getVideoTracks().length > 0 ? 'OK' : 'FAILED');
+      safeSetText('screen-capture-status', 'OK');
+      safeSetText('status', 'Receiving remote display.');
+      if (stream.getVideoTracks().length > 0) {
+        const settings = stream.getVideoTracks()[0].getSettings();
+        if (settings.width && settings.height) {
+          streamHostSize.width = settings.width;
+          streamHostSize.height = settings.height;
+          console.log('[VIEWER] host video settings', streamHostSize);
+        }
+      }
+    };
+
+    session.onDataChannelOpen = () => {
+      console.log('[VIEWER] DataChannel opened');
+      setDataChannelState(true);
+      updateConnectionStatus('Connected (data channel open)');
+      logControlEvent('DataChannel opened');
+    };
+
+    session.onDataChannelClose = () => {
+      console.log('[VIEWER] DataChannel closed');
+      setDataChannelState(false);
+      updateConnectionStatus('Connected (data channel closed)');
+      logControlEvent('DataChannel closed');
+    };
+
+    session.onDataChannelError = event => {
+      console.error('[VIEWER] DataChannel error', event);
+      setDataChannelState(false);
+      updateConnectionStatus('Connected (data channel error)');
+      logControlEvent('DataChannel error');
+    };
+
+    session.onDataMessage = data => {
+      console.log('[VIEWER] DataChannel incoming message', data);
+      logControlEvent(`Received message: ${data?.type || 'unknown'}`);
+      if (!data || typeof data !== 'object') return;
+      switch (data.type) {
+        case 'clipboard.update':
+          safeSetText('status', 'Clipboard update received from host.');
+          logControlEvent('Clipboard update received from host.');
+          break;
+        case 'control.response':
+          handleControlResponse(data.payload || {});
+          break;
+        case 'control.status':
+          setControlState(data.payload?.allowControl === true);
+          break;
+        case 'control.release':
+          setControlState(false);
+          setControlMode('view-only');
+          safeSetText('status', data.payload?.message || 'Host released remote control.');
+          logControlEvent('Remote control released by host.');
+          break;
+        default:
+          console.log('[VIEWER] unhandled data message type', data.type);
+      }
+    };
+
+    function handleSignalingMessage(message) {
+      if (!message || !message.type) return;
+      switch (message.type) {
+        case 'session.auth.success':
+          console.log('[VIEWER] session auth success', message);
+          safeSetText('status', 'Authenticated. Waiting for host stream.');
+          updateConnectionStatus('Session authenticated');
+          break;
+        case 'peer.connected':
+          console.log('[VIEWER] peer.connected', message);
+          safeSetText('status', `Connected to host: ${message.payload.role}`);
+          updateConnectionStatus('Connected to host');
+          break;
+        case 'offer':
+          console.log('[VIEWER] offer received', message);
+          sessionId = message.sessionId;
+          (async () => {
+            try {
+              console.log('[VIEWER] setting remote description');
+              await session.setRemoteDescription(message.payload);
+              console.log('[VIEWER] creating answer');
+              const answer = await session.createAnswer();
+              console.log('[VIEWER] answer created', answer);
+              console.log('[VIEWER] sending answer via IPC');
+              await window.desktopViewer.invoke('viewer:send-signaling', {
+                type: 'answer',
+                sessionId,
+                payload: answer
+              });
+              console.log('[VIEWER] answer sent', { sessionId });
+              safeSetText('status', 'Answer sent to host.');
+            } catch (err) {
+              console.error('[VIEWER] failed to handle offer', err);
+              safeSetText('status', 'Failed to handle offer: ' + (err?.message || String(err)));
+            }
+          })();
+          break;
+        case 'ice-candidate':
+          console.log('[VIEWER] ICE candidate received', message);
+          session.addIceCandidate(message.payload).catch(err => console.error('[VIEWER] ICE add failed', err));
+          break;
+        default:
+          console.log('Viewer signaling message', message.type, message.payload);
+      }
+    }
+
+    window.desktopViewer.on('signaling.message', async message => {
+      handleSignalingMessage(message);
+    });
+
+    connectButton.addEventListener('click', async () => {
+      console.log('[VIEWER] Connect clicked');
+      const enteredSessionId = sessionIdInput.value.trim();
+      const password = passwordInput.value.trim();
+      if (!enteredSessionId || !password) {
+        safeSetText('status', 'Session ID and password are required.');
+        return;
+      }
+      sessionId = enteredSessionId;
+      safeSetText('status', 'Connecting to the session...');
+      updateConnectionStatus('Connecting');
+      try {
+        await window.desktopViewer.invoke('viewer:connect-session', { sessionId, password });
+        safeSetText('status', 'Connected to the session. Waiting for offer.');
+        updateConnectionStatus('Session connected');
+      } catch (error) {
+        const messageText = error && error.message ? error.message : String(error);
+        safeSetText('status', 'Failed to connect: ' + messageText);
+        updateConnectionStatus('Connection failed');
+      }
+    });
+
+    fullscreenButton.addEventListener('click', () => {
+      handleFullScreen();
+    });
+
+    disconnectButton.addEventListener('click', () => {
+      disconnectSession();
+    });
+
+    refreshButton.addEventListener('click', () => {
+      refreshStream();
+    });
+
+    toggleControlButton.addEventListener('click', () => {
+      requestRemoteControl();
+    });
+
+    overlay.addEventListener('focus', () => {
+      safeSetText('status', 'Remote keyboard focus enabled.');
+    });
+
+    overlay.addEventListener('blur', () => {
+      safeSetText('status', 'Remote keyboard focus lost. Click the remote display to resume.');
+    });
+
+    overlay.addEventListener('mouseenter', showToolbar);
+    viewerToolbar.addEventListener('mousemove', showToolbar);
+    document.addEventListener('fullscreenchange', showToolbar);
+
+    remoteVideo.addEventListener('loadedmetadata', () => {
+      const width = remoteVideo.videoWidth;
+      const height = remoteVideo.videoHeight;
+      if (width && height) {
+        streamHostSize = { width, height };
+        console.log('[VIEWER] metadata loaded host resolution', streamHostSize);
+      }
+    });
+
+    attachInputListeners();
+    console.log('[VIEWER] Script loaded successfully');
+  </script>
+</body>
+</html>
